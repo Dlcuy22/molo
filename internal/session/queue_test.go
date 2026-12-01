@@ -526,3 +526,69 @@ func TestMoveQueueRejectsBadIndices(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveQueueAdjustsIndexAndAdvancesWhenActiveRemoved(t *testing.T) {
+	s, factory := newQueueSession(t)
+	a, b, c := fixture(t, "short_stereo.opus"), fixture(t, "mono_1s.opus"), fixture(t, "stereo_2s.opus")
+
+	if err := s.PlayQueue([]string{a, b, c}); err != nil {
+		t.Fatalf("PlayQueue: %v", err)
+	}
+	waitState(t, s, StatePlaying, 3*time.Second)
+
+	if err := s.PlayIndex(1); err != nil {
+		t.Fatalf("PlayIndex(1): %v", err)
+	}
+	eventually(t, 2*time.Second, "index 1 active", func() bool {
+		return s.Snapshot().QueueIndex == 1 && s.Snapshot().Path == b
+	})
+
+	// Removing entry before active shifts index down without restarting playback.
+	beforeCount := factory.count()
+	if err := s.RemoveQueue(0); err != nil {
+		t.Fatalf("RemoveQueue(0): %v", err)
+	}
+	eventually(t, 2*time.Second, "index adjusted to 0", func() bool {
+		snap := s.Snapshot()
+		return snap.QueueLen == 2 && snap.QueueIndex == 0 && snap.Path == b
+	})
+	if factory.count() != beforeCount {
+		t.Fatalf("devices rebuilt on inactive remove: got %d, want %d", factory.count(), beforeCount)
+	}
+
+	// Removing active track advances into c seamlessly.
+	if err := s.RemoveQueue(0); err != nil {
+		t.Fatalf("RemoveQueue(active): %v", err)
+	}
+	eventually(t, 2*time.Second, "advanced to c", func() bool {
+		snap := s.Snapshot()
+		return snap.QueueLen == 1 && snap.QueueIndex == 0 && snap.Path == c
+	})
+
+	// Removing the sole remaining track clears playback to stopped with an empty queue.
+	if err := s.RemoveQueue(0); err != nil {
+		t.Fatalf("RemoveQueue(last): %v", err)
+	}
+	eventually(t, 2*time.Second, "cleared last track", func() bool {
+		snap := s.Snapshot()
+		return snap.State == StateStopped && snap.QueueLen == 0 && snap.QueueIndex == -1
+	})
+}
+
+func TestClearQueueStopsAndEmptiesQueue(t *testing.T) {
+	s, _ := newQueueSession(t)
+	a, b := fixture(t, "short_stereo.opus"), fixture(t, "mono_1s.opus")
+
+	if err := s.PlayQueue([]string{a, b}); err != nil {
+		t.Fatalf("PlayQueue: %v", err)
+	}
+	waitState(t, s, StatePlaying, 3*time.Second)
+
+	if err := s.ClearQueue(); err != nil {
+		t.Fatalf("ClearQueue: %v", err)
+	}
+	eventually(t, 2*time.Second, "queue cleared", func() bool {
+		snap := s.Snapshot()
+		return snap.State == StateStopped && snap.QueueLen == 0 && snap.QueueIndex == -1 && snap.Path == "" && len(s.Queue()) == 0
+	})
+}

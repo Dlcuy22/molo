@@ -513,6 +513,8 @@ const (
 	cmdPlayIndex
 	cmdInsertQueue
 	cmdMoveQueue
+	cmdRemoveQueue
+	cmdClearQueue
 	cmdNext
 	cmdPrev
 	cmdPause
@@ -1336,6 +1338,28 @@ func (s *Session) MoveQueue(from, to int) error {
 	return nil
 }
 
+// RemoveQueue removes the queue entry at index. Removing an inactive entry leaves
+// the current track playing; removing the last entry clears the queue to idle.
+func (s *Session) RemoveQueue(index int) error {
+	s.mu.Lock()
+	bad := index < 0 || index >= len(s.queue)
+	s.mu.Unlock()
+	if bad {
+		return fmt.Errorf("%w: %d", ErrIndexOutOfRange, index)
+	}
+
+	s.enqueue(command{kind: cmdRemoveQueue, index: index})
+
+	return nil
+}
+
+// ClearQueue stops playback and empties the queue.
+func (s *Session) ClearQueue() error {
+	s.enqueue(command{kind: cmdClearQueue})
+
+	return nil
+}
+
 // hasLiveTrack reports whether a track is loaded, playing or paused. It is the
 // one definition of "the insert would cut something off".
 func (s *Session) hasLiveTrack() bool {
@@ -1660,6 +1684,10 @@ func (s *Session) apply(c command) {
 		s.insertQueue(c.index, c.paths, c.play)
 	case cmdMoveQueue:
 		s.moveQueue(c.from, c.to)
+	case cmdRemoveQueue:
+		s.removeQueue(c.index)
+	case cmdClearQueue:
+		s.clearQueue()
 	case cmdNext:
 		s.next()
 	case cmdPrev:
@@ -1856,6 +1884,99 @@ func (s *Session) moveQueue(from, to int) {
 	// The prefetched next track may no longer be next, so drop the prefetch
 	// and any blend in flight. The live streamer itself is untouched.
 	s.cancelCrossfade()
+}
+
+func (s *Session) removeQueue(index int) {
+	if index < 0 || index >= len(s.queue) {
+		return
+	}
+
+	removed := s.queue[index]
+	next := make([]string, 0, len(s.queue)-1)
+	next = append(next, s.queue[:index]...)
+	next = append(next, s.queue[index+1:]...)
+
+	s.cancelCrossfade()
+
+	if len(next) == 0 {
+		s.clearQueue()
+
+		return
+	}
+
+	if s.shuffled && len(s.queueOrder) > 0 {
+		for i, r := range s.queueOrder {
+			if r == removed {
+				s.queueOrder = append(s.queueOrder[:i], s.queueOrder[i+1:]...)
+				break
+			}
+		}
+	}
+
+	s.setQueue(next)
+	if index < s.index {
+		s.index--
+		s.updateView(func(v *view) {
+			v.queueLen = len(next)
+			v.queueIndex = s.index
+		})
+		return
+	}
+	if index > s.index {
+		s.updateView(func(v *view) { v.queueLen = len(next) })
+		return
+	}
+
+	// Removing the active slot either advances into the next entry or stops cleanly.
+	live := s.hasLiveTrack()
+	if s.index < len(next) {
+		s.updateView(func(v *view) { v.queueLen = len(next) })
+		if live {
+			s.startIndex(s.index)
+		} else {
+			path := next[s.index]
+			s.updateView(func(v *view) {
+				v.path = path
+				v.queueIndex = s.index
+			})
+		}
+		return
+	}
+
+	if live {
+		s.stopToStopped()
+	}
+	s.index = len(next) - 1
+	path := next[s.index]
+	s.updateView(func(v *view) {
+		v.queueLen = len(next)
+		v.queueIndex = s.index
+		v.path = path
+	})
+}
+
+func (s *Session) clearQueue() {
+	s.cancelCrossfade()
+	s.resetShuffle()
+	s.seq++
+	s.retireLive()
+	s.park()
+	s.setQueue(nil)
+	s.index = -1
+	s.updateView(func(v *view) {
+		v.path = ""
+		v.meta = meta.Meta{}
+		v.duration = 0
+		v.lastPos = 0
+		v.decoder = ""
+		v.parser = ""
+		v.providerRef = false
+		v.queueIndex = -1
+		v.queueLen = 0
+	})
+	if s.state() != StateIdle {
+		s.setState(StateStopped)
+	}
 }
 
 // insertQueue splices refs into the queue at index and republishes the length.// It deliberately does not touch the current track: no detach, no new open, no

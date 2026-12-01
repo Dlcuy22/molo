@@ -245,6 +245,41 @@ func (f *fakePlayer) MoveQueue(from, to int) error {
 	return nil
 }
 
+func (f *fakePlayer) RemoveQueue(index int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if index < 0 || index >= len(f.queue) {
+		return molo.ErrIndexOutOfRange
+	}
+	f.queue = append(f.queue[:index], f.queue[index+1:]...)
+	if len(f.queue) == 0 {
+		f.snap.State = molo.Idle
+		f.snap.Path = ""
+		f.snap.QueueIndex = -1
+		return nil
+	}
+	if index < f.snap.QueueIndex {
+		f.snap.QueueIndex--
+	} else if f.snap.QueueIndex >= len(f.queue) {
+		f.snap.QueueIndex = len(f.queue) - 1
+	}
+	f.snap.Path = f.queue[f.snap.QueueIndex]
+
+	return nil
+}
+
+func (f *fakePlayer) ClearQueue() error {
+	f.mu.Lock()
+	f.record("ClearQueue")
+	f.queue = nil
+	f.snap.State = molo.Idle
+	f.snap.Path = ""
+	f.snap.QueueIndex = -1
+	f.mu.Unlock()
+
+	return nil
+}
+
 func (f *fakePlayer) Queue() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

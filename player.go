@@ -285,6 +285,12 @@ type Player interface {
 	// that is playing. Both indices must be in range; the playing index follows
 	// its ref, so a move around it does not change which track is sounding.
 	MoveQueue(from, to int) error
+	// RemoveQueue drops one entry from the queue. Removing a non-active entry
+	// leaves playback untouched and shifts the active index if needed; removing
+	// the active track advances or clears to idle if nothing remains.
+	RemoveQueue(index int) error
+	// ClearQueue stops playback and empties the queue.
+	ClearQueue() error
 	// Queue returns a copy of the current queue, which holds track references
 	// (for example "ytm:abc123") rather than paths once a provider is in use.
 	Queue() []string
@@ -567,6 +573,16 @@ func (p *player) InsertQueueAndPlay(index int, refs []string) error {
 // MoveQueue reorders one entry, keeping the playing track by identity.
 func (p *player) MoveQueue(from, to int) error {
 	return p.session.MoveQueue(from, to)
+}
+
+// RemoveQueue removes one entry from the queue.
+func (p *player) RemoveQueue(index int) error {
+	return p.session.RemoveQueue(index)
+}
+
+// ClearQueue stops playback and empties the queue.
+func (p *player) ClearQueue() error {
+	return p.session.ClearQueue()
 }
 
 // Providers lists the names of the providers in effect, in priority order, for

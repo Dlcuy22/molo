@@ -225,6 +225,26 @@ func (f *fakePlayer) MoveQueue(from, to int) error {
 	return nil
 }
 
+func (f *fakePlayer) RemoveQueue(index int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if index < 0 || index >= len(f.queue) {
+		return molo.ErrIndexOutOfRange
+	}
+	f.queue = append(f.queue[:index], f.queue[index+1:]...)
+
+	return nil
+}
+
+func (f *fakePlayer) ClearQueue() error {
+	f.mu.Lock()
+	f.record("ClearQueue")
+	f.queue = nil
+	f.mu.Unlock()
+
+	return nil
+}
+
 func (f *fakePlayer) Pause() error {
 	f.mu.Lock()
 	f.record("Pause")
