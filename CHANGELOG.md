@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-02
+
+### Added
+
+- `decode`: `FlacFactory.OpenReader` and `Mp3Factory.OpenReader` for progressive
+  stream decoding from an `io.Reader`.
+- `session`: `RemoveQueue` and `ClearQueue` on `Player` to drop individual queue
+  entries or clear the active queue.
+
 ## [1.3.1] - 2026-11-25
 
 ### Fixed
@@ -242,7 +251,9 @@ cut.
   and seeking are unaffected; only the length is unknown.
 - The built-in effect set is small: gain and crossfeed are the two that ship.
 
-[Unreleased]: https://github.com/dlcuy22/molo/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/dlcuy22/molo/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/dlcuy22/molo/compare/v1.3.1...v1.4.0
+[1.3.1]: https://github.com/dlcuy22/molo/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/dlcuy22/molo/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/dlcuy22/molo/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/dlcuy22/molo/compare/v1.0.0...v1.1.0
