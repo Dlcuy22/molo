@@ -40,7 +40,6 @@ func TestSeamlessUpgradeSwapsTheLiveDecoder(t *testing.T) {
 	}
 	cfg := testConfig()
 	cfg.Providers = []provider.AudioProvider{p}
-	cfg.Experimental.SourceUpgrade = true
 	cfg.newDevice = (&recorderFactory{build: func() playback.Device { return newPumpDevice(nil) }}).new
 	s := newSession(t, cfg)
 
@@ -66,18 +65,16 @@ func TestSeamlessUpgradeSwapsTheLiveDecoder(t *testing.T) {
 	assertNoEvent[Failed](t, s, 50*time.Millisecond)
 }
 
-// TestSeamlessUpgradeIsGatedByTheFlag proves the flag off leaves the source
-// untouched: Upgrade is never called and the decoder keeps its labels.
-func TestSeamlessUpgradeIsGatedByTheFlag(t *testing.T) {
+// TestSeamlessUpgradeSkipsWhenSourceHasNoUpgrade proves a source with nil Upgrade
+// plays normally without scheduling an upgrade.
+func TestSeamlessUpgradeSkipsWhenSourceHasNoUpgrade(t *testing.T) {
 	p := &fakeProvider{
-		name:    "remote",
-		prefix:  "x:",
-		source:  fakeSource{total: 1 << 40, value: 0.5},
-		upgrade: func(context.Context) (stream.Opener, error) { return upgradedDecoderOpener(), nil },
+		name:   "remote",
+		prefix: "x:",
+		source: fakeSource{total: 1 << 40, value: 0.5},
 	}
 	cfg := testConfig()
 	cfg.Providers = []provider.AudioProvider{p}
-	cfg.Experimental.SourceUpgrade = false
 	cfg.newDevice = (&recorderFactory{build: func() playback.Device { return newPumpDevice(nil) }}).new
 	s := newSession(t, cfg)
 
@@ -86,11 +83,9 @@ func TestSeamlessUpgradeIsGatedByTheFlag(t *testing.T) {
 	}
 	waitState(t, s, StatePlaying, 3*time.Second)
 
-	// Give a goroutine that should not exist the same window the success test
-	// gives the one that should.
 	time.Sleep(200 * time.Millisecond)
 	if got := p.upgradeCount(); got != 0 {
-		t.Fatalf("Upgrade was called %d times with the flag off, want 0", got)
+		t.Fatalf("Upgrade was called %d times with nil Source.Upgrade, want 0", got)
 	}
 	if got := s.Snapshot().Decoder; got != "" {
 		t.Fatalf("Snapshot.Decoder = %q, want empty (no upgrade)", got)
@@ -112,7 +107,6 @@ func TestSeamlessUpgradeFailureKeepsPlaying(t *testing.T) {
 	}
 	cfg := testConfig()
 	cfg.Providers = []provider.AudioProvider{p}
-	cfg.Experimental.SourceUpgrade = true
 	cfg.newDevice = (&recorderFactory{build: func() playback.Device { return newPumpDevice(nil) }}).new
 	s := newSession(t, cfg)
 
@@ -150,7 +144,6 @@ func TestSeamlessUpgradeNonSeekableKeepsPlaying(t *testing.T) {
 	}
 	cfg := testConfig()
 	cfg.Providers = []provider.AudioProvider{p}
-	cfg.Experimental.SourceUpgrade = true
 	cfg.newDevice = (&recorderFactory{build: func() playback.Device { return newPumpDevice(nil) }}).new
 	s := newSession(t, cfg)
 
@@ -223,7 +216,6 @@ func TestSeamlessUpgradeDoesNotClobberAPendingSeek(t *testing.T) {
 
 	cfg := testConfig()
 	cfg.Providers = []provider.AudioProvider{gated}
-	cfg.Experimental.SourceUpgrade = true
 	cfg.newDevice = (&recorderFactory{build: func() playback.Device { return newPumpDevice(nil) }}).new
 	s := newSession(t, cfg)
 
@@ -362,7 +354,6 @@ func TestSeamlessUpgradeDoesNotParkOrReset(t *testing.T) {
 	}
 	cfg := testConfig()
 	cfg.Providers = []provider.AudioProvider{p}
-	cfg.Experimental.SourceUpgrade = true
 	cfg.Pipeline = dsp.Pipeline{Post: []dsp.Spec{{Kind: seamlessResetKind}}}
 	cfg.newDevice = (&recorderFactory{build: func() playback.Device { return newPumpDevice(devLog) }}).new
 	s := newSession(t, cfg)
@@ -416,7 +407,6 @@ func TestSeamlessUpgradeStopsOnTrackChange(t *testing.T) {
 	}
 	cfg := testConfig()
 	cfg.Providers = []provider.AudioProvider{p}
-	cfg.Experimental.SourceUpgrade = true
 	cfg.newDevice = (&recorderFactory{build: func() playback.Device { return newPumpDevice(nil) }}).new
 	s := newSession(t, cfg)
 

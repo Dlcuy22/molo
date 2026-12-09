@@ -136,17 +136,6 @@ func ValidateVolume(v float64) error {
 	return nil
 }
 
-// Experimental toggles features that are not yet stable. The zero value is the
-// current behaviour, so an empty Config changes nothing and no existing path is
-// affected unless a caller opts in.
-type Experimental struct {
-	// SourceUpgrade enables the source-upgrade path: a provider Source that
-	// offers Upgrade is started forward-only, and later swapped to the upgraded
-	// decoder without flushing the streamer ring, so playback begins before the
-	// whole track is available and the switch is inaudible.
-	SourceUpgrade bool
-}
-
 // Config tunes a Session. Zero fields take the documented default, so the
 // empty Config is the intended setup.
 type Config struct {
@@ -190,9 +179,6 @@ type Config struct {
 	// today's behaviour: only the master gain runs. The Pre half is the
 	// streamer's business and is ignored here.
 	Pipeline dsp.Pipeline
-
-	// Experimental toggles not-yet-stable features.
-	Experimental Experimental
 
 	// validateDecoder overrides the decoder-name check. Tests that drive the
 	// session with fake codecs set it, so they do not have to register into the
@@ -2344,7 +2330,7 @@ func (s *Session) build(seq uint64, index int, path string) openResult {
 
 	st, err := stream.New(open, stream.Config{
 		RingFrames:          s.cfg.RingFrames,
-		ForwardSeekFallback: s.cfg.Experimental.SourceUpgrade,
+		ForwardSeekFallback: src != nil && src.Upgrade != nil,
 	})
 	if err != nil {
 		return openResult{seq: seq, index: index, path: path, err: err}
@@ -2364,11 +2350,7 @@ func (s *Session) build(seq uint64, index int, path string) openResult {
 		res.providerMeta = true
 		res.meta = src.Meta
 		res.probe = src.Probe
-		// The upgrade is opt-in. With the flag off nothing is carried and the
-		// source behaves exactly as it did before this path existed.
-		if s.cfg.Experimental.SourceUpgrade {
-			res.upgrade = src.Upgrade
-		}
+		res.upgrade = src.Upgrade
 	}
 
 	return res

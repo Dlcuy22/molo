@@ -418,22 +418,6 @@ type Config struct {
 	// means only the master gain runs. The Pre half is the streamer's business
 	// and is ignored here.
 	Pipeline dsp.Pipeline
-
-	// Experimental toggles not-yet-stable features. Zero is today's behaviour.
-	Experimental Experimental
-}
-
-// Experimental toggles features that are not yet stable, re-exported so a UI
-// can opt in without importing internal/session. The zero value is the current
-// behaviour.
-type Experimental = session.Experimental
-
-// WithExperimental enables or disables experimental features for this Player.
-// It is read once, at construction, like WithProviders: these knobs change how
-// a source is opened and swapped, so they cannot be a runtime setting. The zero
-// value leaves every path exactly as it behaves today.
-func WithExperimental(e Experimental) Option {
-	return func(c *Config) { c.Experimental = e }
 }
 
 // WithBackend selects the playback backend by registry name. The default is
@@ -524,16 +508,15 @@ func New(opts ...Option) (Player, error) {
 	}
 
 	s, err := session.New(session.Config{
-		Backend:      cfg.Backend,
-		EventBuffer:  cfg.EventBuffer,
-		RingFrames:   cfg.RingFrames,
-		Volume:       cfg.Volume,
-		Resolver:     cfg.Resolver,
-		Providers:    providers,
-		ProbeMode:    cfg.ProbeMode,
-		Decoder:      cfg.Decoder,
-		Pipeline:     cfg.Pipeline,
-		Experimental: cfg.Experimental,
+		Backend:     cfg.Backend,
+		EventBuffer: cfg.EventBuffer,
+		RingFrames:  cfg.RingFrames,
+		Volume:      cfg.Volume,
+		Resolver:    cfg.Resolver,
+		Providers:   providers,
+		ProbeMode:   cfg.ProbeMode,
+		Decoder:     cfg.Decoder,
+		Pipeline:    cfg.Pipeline,
 	})
 	if err != nil {
 		return nil, err
