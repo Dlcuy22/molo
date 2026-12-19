@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-20
+
+### Added
+
+- `session`: `MoveQueueIndices` and `RemoveQueueIndices` on `Player` to move
+  or remove multiple queue entries atomically while tracking the active slot
+  without opening skipped tracks.
+
 ## [1.5.0] - 2026-12-10
 
 ### Changed
@@ -264,7 +272,8 @@ cut.
   and seeking are unaffected; only the length is unknown.
 - The built-in effect set is small: gain and crossfeed are the two that ship.
 
-[Unreleased]: https://github.com/dlcuy22/molo/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/dlcuy22/molo/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/dlcuy22/molo/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/dlcuy22/molo/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/dlcuy22/molo/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/dlcuy22/molo/compare/v1.3.0...v1.3.1
