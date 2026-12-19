@@ -592,3 +592,114 @@ func TestClearQueueStopsAndEmptiesQueue(t *testing.T) {
 		return snap.State == StateStopped && snap.QueueLen == 0 && snap.QueueIndex == -1 && snap.Path == "" && len(s.Queue()) == 0
 	})
 }
+
+func TestMoveQueueIndicesGathersGroupAndTracksPlayingSlot(t *testing.T) {
+	s, factory := newQueueSession(t)
+	a, b, c := fixture(t, "short_stereo.opus"), fixture(t, "mono_1s.opus"), fixture(t, "stereo_2s.opus")
+
+	if err := s.PlayQueue([]string{a, b, c, a, b}); err != nil {
+		t.Fatalf("PlayQueue: %v", err)
+	}
+	waitState(t, s, StatePlaying, 3*time.Second)
+
+	if err := s.PlayIndex(2); err != nil {
+		t.Fatalf("PlayIndex(2): %v", err)
+	}
+	eventually(t, 2*time.Second, "index 2 active", func() bool {
+		return s.Snapshot().QueueIndex == 2 && s.Snapshot().Path == c
+	})
+	devicesBefore := factory.count()
+
+	// Move non-contiguous [0, 3] before the final track (index 2 among remaining [b, c, b]).
+	if err := s.MoveQueueIndices([]int{3, 0}, 2); err != nil {
+		t.Fatalf("MoveQueueIndices: %v", err)
+	}
+	eventually(t, 2*time.Second, "group gathered at slot 2", func() bool {
+		q := s.Queue()
+		return len(q) == 5 && q[0] == b && q[1] == c && q[2] == a && q[3] == a && q[4] == b
+	})
+	snap := s.Snapshot()
+	if snap.QueueIndex != 1 || snap.Path != c {
+		t.Fatalf("after unselected group move: index=%d path=%q", snap.QueueIndex, snap.Path)
+	}
+	if factory.count() != devicesBefore {
+		t.Fatalf("devices built = %d, want %d", factory.count(), devicesBefore)
+	}
+
+	// Move group [1, 3] (including playing c at 1) to end (slot 3 among remaining [b, a, b]).
+	if err := s.MoveQueueIndices([]int{1, 3}, 3); err != nil {
+		t.Fatalf("MoveQueueIndices active: %v", err)
+	}
+	eventually(t, 2*time.Second, "active group moved to end", func() bool {
+		q := s.Queue()
+		return len(q) == 5 && q[0] == b && q[1] == a && q[2] == b && q[3] == c && q[4] == a
+	})
+	snap = s.Snapshot()
+	if snap.QueueIndex != 3 || snap.Path != c {
+		t.Fatalf("after active group move: index=%d path=%q", snap.QueueIndex, snap.Path)
+	}
+	if factory.count() != devicesBefore {
+		t.Fatalf("devices built = %d, want %d", factory.count(), devicesBefore)
+	}
+
+	for _, bad := range []struct {
+		idx []int
+		to  int
+	}{
+		{nil, 0},
+		{[]int{-1}, 0},
+		{[]int{5}, 0},
+		{[]int{0, 2}, 4},
+		{[]int{0, 2}, -1},
+	} {
+		if err := s.MoveQueueIndices(bad.idx, bad.to); !errors.Is(err, ErrIndexOutOfRange) {
+			t.Fatalf("MoveQueueIndices(%v, %d) = %v, want ErrIndexOutOfRange", bad.idx, bad.to, err)
+		}
+	}
+}
+
+func TestRemoveQueueIndicesAtomicallyAdvancesOrStops(t *testing.T) {
+	s, _ := newQueueSession(t)
+	a, b, c := fixture(t, "short_stereo.opus"), fixture(t, "mono_1s.opus"), fixture(t, "stereo_2s.opus")
+
+	if err := s.PlayQueue([]string{a, b, c, a}); err != nil {
+		t.Fatalf("PlayQueue: %v", err)
+	}
+	waitState(t, s, StatePlaying, 3*time.Second)
+
+	if err := s.PlayIndex(1); err != nil {
+		t.Fatalf("PlayIndex(1): %v", err)
+	}
+	waitTrackChanged(t, s, 1, 2*time.Second)
+
+	// Drain any earlier events before triggering atomic removal.
+	for {
+		select {
+		case <-s.Events():
+		default:
+			goto drained
+		}
+	}
+drained:
+	// Remove active (1) and following track (2) in one call: skips opening track 2, opens slot 3 once.
+	if err := s.RemoveQueueIndices([]int{2, 1}); err != nil {
+		t.Fatalf("RemoveQueueIndices: %v", err)
+	}
+	tc := waitTrackChanged(t, s, 1, 2*time.Second)
+	if tc.Path != a {
+		t.Fatalf("TrackChanged after RemoveQueueIndices = %+v, want path %q (must skip intermediate track c)", tc, a)
+	}
+	eventually(t, 2*time.Second, "advanced directly past removed block", func() bool {
+		snap := s.Snapshot()
+		return snap.QueueLen == 2 && snap.QueueIndex == 1 && snap.Path == a
+	})
+
+	// Removing all remaining tracks clears queue cleanly.
+	if err := s.RemoveQueueIndices([]int{0, 1}); err != nil {
+		t.Fatalf("RemoveQueueIndices(all): %v", err)
+	}
+	eventually(t, 2*time.Second, "cleared after removing all", func() bool {
+		snap := s.Snapshot()
+		return snap.State == StateStopped && snap.QueueLen == 0 && snap.QueueIndex == -1
+	})
+}

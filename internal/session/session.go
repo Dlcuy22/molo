@@ -453,8 +453,9 @@ type command struct {
 
 	// from and to are the endpoints of cmdMoveQueue. They are separate fields
 	// because a move is not an insert: both positions already exist.
-	from int
-	to   int
+	from    int
+	to      int
+	indices []int
 
 	// play makes cmdInsertQueue start the first inserted ref instead of only
 	// splicing it in. It is a field here rather than a second PlayIndex call
@@ -499,7 +500,9 @@ const (
 	cmdPlayIndex
 	cmdInsertQueue
 	cmdMoveQueue
+	cmdMoveQueueIndices
 	cmdRemoveQueue
+	cmdRemoveQueueIndices
 	cmdClearQueue
 	cmdNext
 	cmdPrev
@@ -1305,6 +1308,25 @@ func (s *Session) InsertQueueAndPlay(index int, refs []string) error {
 	return nil
 }
 
+func normalizeQueueIndices(indices []int, n int) ([]int, error) {
+	if len(indices) == 0 {
+		return nil, fmt.Errorf("%w: empty selection", ErrIndexOutOfRange)
+	}
+	unique := make([]int, len(indices))
+	copy(unique, indices)
+	slices.Sort(unique)
+	out := unique[:0]
+	for _, idx := range unique {
+		if idx < 0 || idx >= n {
+			return nil, fmt.Errorf("%w: %d", ErrIndexOutOfRange, idx)
+		}
+		if len(out) == 0 || out[len(out)-1] != idx {
+			out = append(out, idx)
+		}
+	}
+	return out, nil
+}
+
 // MoveQueue moves the entry at from to to. The playing track is preserved by
 // identity: the control loop adjusts the current index instead of reopening the
 // streamer, so a reorder under the live track is silent.
@@ -1324,6 +1346,26 @@ func (s *Session) MoveQueue(from, to int) error {
 	return nil
 }
 
+// MoveQueueIndices moves all rows at indices so they form a contiguous block
+// starting at to (an index into the remaining unselected rows), keeping the live track.
+func (s *Session) MoveQueueIndices(indices []int, to int) error {
+	s.mu.Lock()
+	n := len(s.queue)
+	s.mu.Unlock()
+
+	unique, err := normalizeQueueIndices(indices, n)
+	if err != nil {
+		return err
+	}
+	if to < 0 || to > n-len(unique) {
+		return fmt.Errorf("%w: %d", ErrIndexOutOfRange, to)
+	}
+
+	s.enqueue(command{kind: cmdMoveQueueIndices, indices: unique, to: to})
+
+	return nil
+}
+
 // RemoveQueue removes the queue entry at index. Removing an inactive entry leaves
 // the current track playing; removing the last entry clears the queue to idle.
 func (s *Session) RemoveQueue(index int) error {
@@ -1335,6 +1377,22 @@ func (s *Session) RemoveQueue(index int) error {
 	}
 
 	s.enqueue(command{kind: cmdRemoveQueue, index: index})
+
+	return nil
+}
+
+// RemoveQueueIndices drops all rows at indices in one atomic step.
+func (s *Session) RemoveQueueIndices(indices []int) error {
+	s.mu.Lock()
+	n := len(s.queue)
+	s.mu.Unlock()
+
+	unique, err := normalizeQueueIndices(indices, n)
+	if err != nil {
+		return err
+	}
+
+	s.enqueue(command{kind: cmdRemoveQueueIndices, indices: unique})
 
 	return nil
 }
@@ -1670,8 +1728,12 @@ func (s *Session) apply(c command) {
 		s.insertQueue(c.index, c.paths, c.play)
 	case cmdMoveQueue:
 		s.moveQueue(c.from, c.to)
+	case cmdMoveQueueIndices:
+		s.moveQueueIndices(c.indices, c.to)
 	case cmdRemoveQueue:
 		s.removeQueue(c.index)
+	case cmdRemoveQueueIndices:
+		s.removeQueueIndices(c.indices)
 	case cmdClearQueue:
 		s.clearQueue()
 	case cmdNext:
@@ -1838,32 +1900,61 @@ func (s *Session) moveQueue(from, to int) {
 	if from == to || from < 0 || to < 0 || from >= len(s.queue) || to >= len(s.queue) {
 		return
 	}
+	s.moveQueueIndices([]int{from}, to)
+}
 
-	next := make([]string, len(s.queue))
-	copy(next, s.queue)
-	moved := next[from]
-	if from < to {
-		copy(next[from:to], s.queue[from+1:to+1])
-	} else {
-		copy(next[to+1:from+1], s.queue[to:from])
+func (s *Session) moveQueueIndices(indices []int, to int) {
+	unique, err := normalizeQueueIndices(indices, len(s.queue))
+	if err != nil || to < 0 || to > len(s.queue)-len(unique) {
+		return
 	}
-	next[to] = moved
+	if unique[0] == to && unique[len(unique)-1] == to+len(unique)-1 {
+		return
+	}
+
+	selected := make([]bool, len(s.queue))
+	moved := make([]string, 0, len(unique))
+	for _, idx := range unique {
+		selected[idx] = true
+		moved = append(moved, s.queue[idx])
+	}
+	rest := make([]string, 0, len(s.queue)-len(unique))
+	for i, path := range s.queue {
+		if !selected[i] {
+			rest = append(rest, path)
+		}
+	}
+
+	next := make([]string, 0, len(s.queue))
+	next = append(next, rest[:to]...)
+	next = append(next, moved...)
+	next = append(next, rest[to:]...)
+
+	newIdx := s.index
+	if s.index >= 0 && s.index < len(s.queue) {
+		if selected[s.index] {
+			newIdx = to + slices.Index(unique, s.index)
+		} else {
+			unselectedBefore := 0
+			for i := 0; i < s.index; i++ {
+				if !selected[i] {
+					unselectedBefore++
+				}
+			}
+			if unselectedBefore < to {
+				newIdx = unselectedBefore
+			} else {
+				newIdx = unselectedBefore + len(unique)
+			}
+		}
+	}
+
 	s.setQueue(next)
-
-	idx := s.index
-	switch {
-	case idx == from:
-		idx = to
-	case from < idx && idx <= to:
-		idx--
-	case to <= idx && idx < from:
-		idx++
-	}
-	s.index = idx
+	s.index = newIdx
 	s.updateView(func(v *view) {
 		v.queueLen = len(next)
-		if idx >= 0 && idx < len(next) {
-			v.queueIndex = idx
+		if newIdx >= 0 && newIdx < len(next) {
+			v.queueIndex = newIdx
 		}
 	})
 
@@ -1873,14 +1964,33 @@ func (s *Session) moveQueue(from, to int) {
 }
 
 func (s *Session) removeQueue(index int) {
-	if index < 0 || index >= len(s.queue) {
+	s.removeQueueIndices([]int{index})
+}
+
+func (s *Session) removeQueueIndices(indices []int) {
+	unique, err := normalizeQueueIndices(indices, len(s.queue))
+	if err != nil {
 		return
 	}
 
-	removed := s.queue[index]
-	next := make([]string, 0, len(s.queue)-1)
-	next = append(next, s.queue[:index]...)
-	next = append(next, s.queue[index+1:]...)
+	selected := make([]bool, len(s.queue))
+	dropCounts := make(map[string]int, len(unique))
+	for _, idx := range unique {
+		selected[idx] = true
+		dropCounts[s.queue[idx]]++
+	}
+
+	next := make([]string, 0, len(s.queue)-len(unique))
+	survivingBeforeActive := 0
+	for i, path := range s.queue {
+		if selected[i] {
+			continue
+		}
+		next = append(next, path)
+		if i < s.index {
+			survivingBeforeActive++
+		}
+	}
 
 	s.cancelCrossfade()
 
@@ -1891,31 +2001,38 @@ func (s *Session) removeQueue(index int) {
 	}
 
 	if s.shuffled && len(s.queueOrder) > 0 {
-		for i, r := range s.queueOrder {
-			if r == removed {
-				s.queueOrder = append(s.queueOrder[:i], s.queueOrder[i+1:]...)
-				break
+		filtered := s.queueOrder[:0]
+		for _, r := range s.queueOrder {
+			if dropCounts[r] > 0 {
+				dropCounts[r]--
+				continue
 			}
+			filtered = append(filtered, r)
 		}
+		s.queueOrder = filtered
 	}
 
+	activeRemoved := s.index >= 0 && s.index < len(s.queue) && selected[s.index]
 	s.setQueue(next)
-	if index < s.index {
-		s.index--
+
+	if s.index < 0 {
+		s.updateView(func(v *view) { v.queueLen = len(next) })
+		return
+	}
+
+	if !activeRemoved {
+		s.index = survivingBeforeActive
 		s.updateView(func(v *view) {
 			v.queueLen = len(next)
 			v.queueIndex = s.index
 		})
 		return
 	}
-	if index > s.index {
-		s.updateView(func(v *view) { v.queueLen = len(next) })
-		return
-	}
 
 	// Removing the active slot either advances into the next entry or stops cleanly.
 	live := s.hasLiveTrack()
-	if s.index < len(next) {
+	if survivingBeforeActive < len(next) {
+		s.index = survivingBeforeActive
 		s.updateView(func(v *view) { v.queueLen = len(next) })
 		if live {
 			s.startIndex(s.index)

@@ -285,10 +285,16 @@ type Player interface {
 	// that is playing. Both indices must be in range; the playing index follows
 	// its ref, so a move around it does not change which track is sounding.
 	MoveQueue(from, to int) error
+	// MoveQueueIndices moves the sorted unique entries at indices so they form
+	// a contiguous block starting at to in the resulting queue.
+	MoveQueueIndices(indices []int, to int) error
 	// RemoveQueue drops one entry from the queue. Removing a non-active entry
 	// leaves playback untouched and shifts the active index if needed; removing
 	// the active track advances or clears to idle if nothing remains.
 	RemoveQueue(index int) error
+	// RemoveQueueIndices drops all specified queue entries in a single update
+	// without opening intermediate tracks if the active slot is removed.
+	RemoveQueueIndices(indices []int) error
 	// ClearQueue stops playback and empties the queue.
 	ClearQueue() error
 	// Queue returns a copy of the current queue, which holds track references
@@ -558,9 +564,19 @@ func (p *player) MoveQueue(from, to int) error {
 	return p.session.MoveQueue(from, to)
 }
 
+// MoveQueueIndices reorders a selected group into one contiguous block at to.
+func (p *player) MoveQueueIndices(indices []int, to int) error {
+	return p.session.MoveQueueIndices(indices, to)
+}
+
 // RemoveQueue removes one entry from the queue.
 func (p *player) RemoveQueue(index int) error {
 	return p.session.RemoveQueue(index)
+}
+
+// RemoveQueueIndices removes multiple entries from the queue atomically.
+func (p *player) RemoveQueueIndices(indices []int) error {
+	return p.session.RemoveQueueIndices(indices)
 }
 
 // ClearQueue stops playback and empties the queue.

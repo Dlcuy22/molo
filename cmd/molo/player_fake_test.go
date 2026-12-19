@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -245,23 +246,76 @@ func (f *fakePlayer) MoveQueue(from, to int) error {
 	return nil
 }
 
-func (f *fakePlayer) RemoveQueue(index int) error {
+func (f *fakePlayer) MoveQueueIndices(indices []int, to int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if index < 0 || index >= len(f.queue) {
+	if len(indices) == 0 {
 		return molo.ErrIndexOutOfRange
 	}
-	f.queue = append(f.queue[:index], f.queue[index+1:]...)
+	sel := make(map[int]bool, len(indices))
+	sorted := append([]int(nil), indices...)
+	slices.Sort(sorted)
+	var moved, rest []string
+	for _, idx := range sorted {
+		if idx < 0 || idx >= len(f.queue) {
+			return molo.ErrIndexOutOfRange
+		}
+		if !sel[idx] {
+			sel[idx] = true
+			moved = append(moved, f.queue[idx])
+		}
+	}
+	if to < 0 || to > len(f.queue)-len(moved) {
+		return molo.ErrIndexOutOfRange
+	}
+	for i, r := range f.queue {
+		if !sel[i] {
+			rest = append(rest, r)
+		}
+	}
+	f.queue = append(append(append([]string(nil), rest[:to]...), moved...), rest[to:]...)
+	return nil
+}
+
+func (f *fakePlayer) RemoveQueue(index int) error {
+	return f.RemoveQueueIndices([]int{index})
+}
+
+func (f *fakePlayer) RemoveQueueIndices(indices []int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(indices) == 0 {
+		return molo.ErrIndexOutOfRange
+	}
+	sel := make(map[int]bool, len(indices))
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(f.queue) {
+			return molo.ErrIndexOutOfRange
+		}
+		sel[idx] = true
+	}
+	next := make([]string, 0, len(f.queue))
+	survivingBefore := 0
+	for i, r := range f.queue {
+		if sel[i] {
+			continue
+		}
+		next = append(next, r)
+		if i < f.snap.QueueIndex {
+			survivingBefore++
+		}
+	}
+	f.queue = next
 	if len(f.queue) == 0 {
 		f.snap.State = molo.Idle
 		f.snap.Path = ""
 		f.snap.QueueIndex = -1
 		return nil
 	}
-	if index < f.snap.QueueIndex {
-		f.snap.QueueIndex--
-	} else if f.snap.QueueIndex >= len(f.queue) {
+	if survivingBefore >= len(f.queue) {
 		f.snap.QueueIndex = len(f.queue) - 1
+	} else {
+		f.snap.QueueIndex = survivingBefore
 	}
 	f.snap.Path = f.queue[f.snap.QueueIndex]
 
